@@ -5,6 +5,12 @@ set(CMAKE_C_STANDARD 99)
 
 include(cmake/setup.cmake)
 
+option(PUTTY_MCP_API "Enable the local PuTTY MCP API on Linux GTK 3" OFF)
+if(PUTTY_MCP_API AND (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+    NOT GTK_FOUND OR NOT GTK_VERSION STREQUAL "3"))
+  message(FATAL_ERROR "PUTTY_MCP_API requires Linux and GTK 3")
+endif()
+
 # Scan the docs directory first, so that when we start calling
 # installed_program(), we'll know if we have man pages available
 add_subdirectory(doc)

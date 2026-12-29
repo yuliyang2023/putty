@@ -146,6 +146,9 @@ if(GTK_FOUND)
   add_sources_from_current_dir(guiterminal
     window.c unifont.c dialog.c config-gtk.c gtk-common.c config-unix.c unicode.c printing.c)
   add_dependencies(guiterminal generated_licence_h) # dialog.c uses licence.h
+  if(PUTTY_MCP_API)
+    target_compile_definitions(guiterminal PRIVATE PUTTY_MCP_API)
+  endif()
 
   add_executable(pterm
     pterm.c

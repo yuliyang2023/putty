@@ -158,6 +158,13 @@ struct GtkFrontend {
     eventlog_stuff *eventlogstuff;
     guint32 input_event_time; /* Timestamp of the most recent input event. */
     GtkWidget *dialogs[DIALOG_SLOT_LIMIT];
+#ifdef PUTTY_MCP_API
+    int mcp_fd;
+    guint mcp_listener;
+    char *mcp_socket_path, *mcp_session_id;
+    GList *mcp_peers;
+    struct McpPeer *mcp_writer;
+#endif
 #if GTK_CHECK_VERSION(3,4,0)
     gdouble cumulative_hscroll, cumulative_vscroll;
 #endif
@@ -202,6 +209,10 @@ struct GtkFrontend {
     TermWin termwin;
     LogPolicy logpolicy;
 };
+
+#ifdef PUTTY_MCP_API
+#include "putty-mcp-gtk.inc"
+#endif
 
 static void cache_conf_values(GtkFrontend *inst)
 {
@@ -2426,6 +2437,10 @@ static void gtk_seat_notify_remote_exit(Seat *seat)
 
 static void destroy_inst_connection(GtkFrontend *inst)
 {
+#ifdef PUTTY_MCP_API
+    if (inst->mcp_writer)
+        mcp_reply(inst->mcp_writer, "ERR\nConnection closed. No pending command was sent.");
+#endif
     inst->exited = true;
     if (inst->ldisc) {
         ldisc_free(inst->ldisc);
@@ -2446,6 +2461,9 @@ static void destroy_inst_connection(GtkFrontend *inst)
 static void delete_inst(GtkFrontend *inst)
 {
     int dialog_slot;
+#ifdef PUTTY_MCP_API
+    mcp_stop(inst);
+#endif
     for (dialog_slot = 0; dialog_slot < DIALOG_SLOT_LIMIT; dialog_slot++) {
         if (inst->dialogs[dialog_slot]) {
             gtk_widget_destroy(inst->dialogs[dialog_slot]);
@@ -5727,6 +5745,9 @@ void new_session_window(Conf *conf, const char *geometry_string)
     inst->exited = false;
 
     start_backend(inst);
+#ifdef PUTTY_MCP_API
+    mcp_start(inst);
+#endif
 
     if (inst->ldisc) /* early backend failure might make this NULL already */
         ldisc_echoedit_update(inst->ldisc); /* cause ldisc to notice changes */

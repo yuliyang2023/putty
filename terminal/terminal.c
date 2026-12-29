@@ -6619,7 +6619,7 @@ static void clip_addchar(clip_workbuf *b, wchar_t chr, int attr, truecolour tc)
 }
 
 static void clipme(Terminal *term, pos top, pos bottom, bool rect, bool desel,
-                   const int *clipboards, int n_clipboards)
+                   const int *clipboards, int n_clipboards, strbuf *snapshot)
 {
     clip_workbuf buf;
     int old_top_x;
@@ -6783,6 +6783,17 @@ static void clipme(Terminal *term, pos top, pos bottom, bool rect, bool desel,
 #if SELECTION_NUL_TERMINATED
     clip_addchar(&buf, 0, 0, term->basic_erase_char.truecolour);
 #endif
+    if (snapshot) {
+        size_t length = buf.bufpos;
+#if SELECTION_NUL_TERMINATED
+        length--;
+#endif
+        put_wc_to_mb(snapshot, CS_UTF8, buf.textbuf, length, "?");
+        sfree(buf.textbuf);
+        sfree(buf.attrbuf);
+        sfree(buf.tcbuf);
+        return;
+    }
     /* Finally, transfer all that to the clipboard(s). */
     {
         int i;
@@ -6821,7 +6832,24 @@ void term_copyall(Terminal *term, const int *clipboards, int n_clipboards)
     top.x = 0;
     bottom.y = find_last_nonempty_line(term, screen);
     bottom.x = term->cols;
-    clipme(term, top, bottom, false, true, clipboards, n_clipboards);
+    clipme(term, top, bottom, false, true, clipboards, n_clipboards, NULL);
+}
+
+strbuf *term_mcp_snapshot(Terminal *term, int lines, bool scrollback)
+{
+    strbuf *snapshot = strbuf_new();
+    pos bottom = { .x = term->cols,
+                   .y = find_last_nonempty_line(term, term->screen) };
+    if (bottom.y < term->curs.y)
+        bottom.y = term->curs.y;
+    if (bottom.y >= term->rows)
+        bottom.y = term->rows - 1;
+    int first = scrollback ? -sblines(term) : 0;
+    pos top = { .x = 0, .y = bottom.y - lines + 1 };
+    if (top.y < first)
+        top.y = first;
+    clipme(term, top, bottom, false, false, NULL, 0, snapshot);
+    return snapshot;
 }
 
 static void paste_from_clip_local(void *vterm)
@@ -7501,7 +7529,7 @@ void term_mouse(Terminal *term, Mouse_Button braw, Mouse_Button bcooked,
             clipme(term, term->selstart, term->selend,
                    (term->seltype == RECTANGULAR), false,
                    term->mouse_select_clipboards,
-                   term->n_mouse_select_clipboards);
+                   term->n_mouse_select_clipboards, NULL);
             term->selstate = SELECTED;
         } else
             term->selstate = NO_SELECTION;
