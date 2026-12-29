@@ -45,7 +45,7 @@ By default, writes go directly to the selected terminal. To require a dialog bef
 
 ## Build on GitHub
 
-The workflow runs on pushes to `putty-mcp`. When the workflow is also present on the repository's default branch, the following command can dispatch a build on `putty-mcp`:
+The workflow runs on pushes to `putty-mcp`. Once GitHub has registered the workflow, you can also dispatch a build manually:
 
 ```sh
 gh workflow run build-putty-mcp.yml --ref putty-mcp
