@@ -204,6 +204,10 @@ static const TermWinVtable windows_termwin_vt = {
     .unthrottle = wintw_unthrottle,
 };
 
+#ifdef PUTTY_MCP_API
+#include "putty-mcp-win.inc"
+#endif
+
 static HICON trust_icon = INVALID_HANDLE_VALUE;
 
 const bool share_can_be_downstream = true;
@@ -801,6 +805,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     UpdateWindow(wgs->term_hwnd);
 
     gui_terminal_ready(wgs->term_hwnd, &wgs->seat, wgs->backend);
+#ifdef PUTTY_MCP_API
+    mcp_start(wgs);
+#endif
 
     while (1) {
         int n;
@@ -882,6 +889,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
 
 static void wgs_cleanup(WinGuiSeat *wgs)
 {
+#ifdef PUTTY_MCP_API
+    mcp_stop(wgs);
+#endif
     deinit_fonts(wgs);
     sfree(wgs->logpal);
     if (wgs->pal)

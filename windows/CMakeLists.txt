@@ -112,6 +112,14 @@ target_link_libraries(putty
   utils
   ${platform_libraries})
 set_target_properties(putty PROPERTIES WIN32_EXECUTABLE ON)
+if(PUTTY_MCP_API)
+  target_compile_definitions(putty PRIVATE PUTTY_MCP_API)
+  set_target_properties(putty PROPERTIES OUTPUT_NAME putty-api)
+endif()
+if(PUTTY_MCP_REQUIRE_CONFIRMATION)
+  target_compile_definitions(putty PRIVATE PUTTY_MCP_REQUIRE_CONFIRMATION)
+  set_target_properties(putty PROPERTIES OUTPUT_NAME putty-api-safe)
+endif()
 installed_program(putty)
 
 add_executable(puttytel

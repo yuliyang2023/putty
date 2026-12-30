@@ -6788,7 +6788,7 @@ static void clipme(Terminal *term, pos top, pos bottom, bool rect, bool desel,
 #if SELECTION_NUL_TERMINATED
         length--;
 #endif
-        put_wc_to_mb(snapshot, CS_UTF8, buf.textbuf, length, "?");
+        put_wc_to_mb(snapshot, CP_UTF8, buf.textbuf, length, "?");
         sfree(buf.textbuf);
         sfree(buf.attrbuf);
         sfree(buf.tcbuf);

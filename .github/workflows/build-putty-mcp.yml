@@ -41,10 +41,14 @@ jobs:
                 -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_API=ON
               cmake --build /tmp/build --target putty --parallel 4
               cmake --build /tmp/build --target puttygen --parallel 4
+              cmake -S /src -B /tmp/build-safe -DCMAKE_BUILD_TYPE=Release \
+                -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
+              cmake --build /tmp/build-safe --target putty --parallel 4
               bash /src/contrib/putty-mcp/tests/ssh_fixture.sh \
-                /tmp/build /src/contrib/putty-mcp/putty_mcp.py
+                /tmp/build /src/contrib/putty-mcp/putty_mcp.py /tmp/build-safe/putty-api-safe
               install -d /tmp/package
               install -m 755 /tmp/build/putty /tmp/package/putty-api
+              install -m 755 /tmp/build-safe/putty-api-safe /tmp/package/
               install -m 755 /src/contrib/putty-mcp/putty_mcp.py /tmp/package/putty-mcp
               install -m 644 /src/README.md /src/LICENCE /tmp/package/
               tar -czf /dist/putty-mcp-linux-amd64.tar.gz -C /tmp/package .
@@ -58,4 +62,51 @@ jobs:
           path: |
             dist/putty-mcp-linux-amd64.tar.gz
             dist/SHA256SUMS
+          if-no-files-found: error
+
+  windows-amd64:
+    name: Windows x86-64
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Build both PuTTY clients with MSVC
+        run: |
+          cmake -S . -B build-win-api -G "Visual Studio 17 2022" -A x64 -DPUTTY_MCP_API=ON
+          cmake --build build-win-api --config Release --target putty --parallel 4
+          cmake -S . -B build-win-safe -G "Visual Studio 17 2022" -A x64 -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
+          cmake --build build-win-safe --config Release --target putty --parallel 4
+          mkdir -p dist/windows-amd64
+          cp build-win-api/Release/putty-api.exe build-win-safe/Release/putty-api-safe.exe dist/windows-amd64/
+
+      - name: Bundle the MCP stdio executable
+        run: |
+          python -m pip install pyinstaller==6.16.0
+          python -m PyInstaller --onefile --console --name putty-mcp \
+            --distpath dist/windows-amd64 contrib/putty-mcp/putty_mcp.py
+
+      - name: Test both PuTTY clients and the bundled MCP server
+        run: python -u contrib/putty-mcp/tests/windows_fixture.py dist/windows-amd64
+
+      - name: Write checksums
+        run: |
+          cp README.md LICENCE dist/windows-amd64/
+          cd dist/windows-amd64
+          sha256sum putty-api.exe putty-api-safe.exe putty-mcp.exe > SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: putty-mcp-windows-amd64
+          path: dist/windows-amd64
           if-no-files-found: error

@@ -149,6 +149,9 @@ if(GTK_FOUND)
   if(PUTTY_MCP_API)
     target_compile_definitions(guiterminal PRIVATE PUTTY_MCP_API)
   endif()
+  if(PUTTY_MCP_REQUIRE_CONFIRMATION)
+    target_compile_definitions(guiterminal PRIVATE PUTTY_MCP_REQUIRE_CONFIRMATION)
+  endif()
 
   add_executable(pterm
     pterm.c
@@ -193,6 +196,9 @@ if(GTK_FOUND)
     ${GTK_LIBRARIES} ${X11_LIBRARIES} ${X11_Xrender_LIB})
   set_target_properties(putty
     PROPERTIES LINK_INTERFACE_MULTIPLICITY 2)
+  if(PUTTY_MCP_REQUIRE_CONFIRMATION)
+    set_target_properties(putty PROPERTIES OUTPUT_NAME putty-api-safe)
+  endif()
   installed_program(putty)
 
   if(GTK_VERSION GREATER_EQUAL 3)

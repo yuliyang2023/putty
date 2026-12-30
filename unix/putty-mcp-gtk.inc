@@ -12,6 +12,7 @@ typedef struct McpPeer {
     GtkFrontend *inst;
     int fd;
     guint input_source, deadline;
+    gint64 approval_expires_at;
     GtkWidget *dialog;
     char *command, *screen_at_request;
 } McpPeer;
@@ -95,6 +96,10 @@ static void mcp_approve(GtkDialog *dialog, gint response, gpointer data)
             mcp_reply(peer, "ERR\nTerminal contents changed. No command was sent.");
             return;
         }
+        if (g_get_monotonic_time() >= peer->approval_expires_at) {
+            mcp_reply(peer, "ERR\nRequest timed out. No command was sent.");
+            return;
+        }
         mcp_send_command(peer, peer->command);
     }
 }
@@ -121,16 +126,20 @@ static void mcp_request_write(McpPeer *peer, const char *command)
         return;
     }
 
+#ifndef PUTTY_MCP_REQUIRE_CONFIRMATION
     if (g_strcmp0(g_getenv("PUTTY_MCP_CONFIRM_WRITES"), "1") != 0) {
         mcp_send_command(peer, command);
         return;
     }
+#endif
 
     inst->mcp_writer = peer;
     peer->command = g_strdup(command);
     peer->screen_at_request = mcp_screen_fingerprint(inst);
     g_source_remove(peer->deadline);
-    peer->deadline = g_timeout_add_seconds(MCP_APPROVAL_SECONDS, mcp_expired, peer);
+    peer->approval_expires_at =
+        g_get_monotonic_time() + (gint64)MCP_APPROVAL_SECONDS * G_USEC_PER_SEC;
+    peer->deadline = g_timeout_add(MCP_APPROVAL_SECONDS * 1000, mcp_expired, peer);
 
     peer->dialog = gtk_message_dialog_new(
         GTK_WINDOW(inst->window), GTK_DIALOG_MODAL,

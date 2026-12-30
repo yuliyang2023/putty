@@ -58,6 +58,7 @@ struct WinGuiSeat {
     LogPolicy logpolicy;
 
     HWND term_hwnd;
+    struct WinMcp *mcp;
 
     int extra_width, extra_height;
     int font_width, font_height;

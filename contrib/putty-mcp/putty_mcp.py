@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdio MCP server for local, instrumented PuTTY GTK windows."""
+"""Stdio MCP server for local, instrumented PuTTY windows."""
 
 import json
 import os
@@ -12,7 +12,10 @@ from pathlib import Path
 
 MAX_LINES = 400
 MAX_PACKET = 100 * 1024
-SOCKET_DIR = Path("/tmp/putty-mcp-{}".format(os.geteuid()))
+if os.name == "nt":
+    import windows_pipe
+else:
+    SOCKET_DIR = Path("/tmp/putty-mcp-{}".format(os.geteuid()))
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 SESSION = {"type": "string", "format": "uuid", "description": "Exact session ID from list_windows."}
@@ -64,14 +67,14 @@ class ToolError(Exception):
     pass
 
 
-def session_path(session_id):
+def validate_session_id(session_id):
     try:
         parsed = uuid.UUID(session_id)
     except (ValueError, TypeError, AttributeError):
         raise ToolError("Specify an exact session ID from list_windows.") from None
     if str(parsed) != session_id:
         raise ToolError("Specify an exact session ID from list_windows.")
-    return SOCKET_DIR / (session_id + ".sock")
+    return session_id
 
 
 def private_directory():
@@ -85,23 +88,35 @@ def private_directory():
 
 
 def exchange(session_id, command, timeout=2, write=False):
-    path = session_path(session_id)
+    validate_session_id(session_id)
     sent_request = False
     try:
-        if not private_directory():
-            raise FileNotFoundError(path)
-        info = path.lstat()
-        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
-            raise ToolError("PuTTY socket has unexpected ownership or permissions.")
-        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
-            connection.settimeout(timeout)
-            connection.connect(str(path))
-            connection.sendall(command)
-            sent_request = True
-            packet, _, flags, _ = connection.recvmsg(MAX_PACKET)
-            if not packet or flags & socket.MSG_TRUNC:
-                raise OSError("Missing or truncated PuTTY response.")
-    except OSError as error:
+        if os.name == "nt":
+            deadline = time.monotonic() + timeout
+            with windows_pipe.connect(session_id, timeout) as connection:
+                connection.send_bytes(command)
+                sent_request = True
+                if not connection.poll(max(0, deadline - time.monotonic())):
+                    raise OSError("PuTTY pipe response timed out.")
+                packet = connection.recv_bytes(MAX_PACKET)
+        else:
+            path = SOCKET_DIR / (session_id + ".sock")
+            if not private_directory():
+                raise FileNotFoundError(path)
+            info = path.lstat()
+            if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+                raise ToolError("PuTTY socket has unexpected ownership or permissions.")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+                connection.settimeout(timeout)
+                connection.connect(str(path))
+                connection.sendall(command)
+                sent_request = True
+                packet, _, flags, _ = connection.recvmsg(MAX_PACKET)
+                if flags & socket.MSG_TRUNC:
+                    raise OSError("Truncated PuTTY response.")
+        if not packet:
+            raise OSError("Missing PuTTY response.")
+    except (OSError, EOFError) as error:
         if write and sent_request:
             raise ToolError("Command delivery is uncertain. Inspect the window before retrying.") from error
         raise ToolError("PuTTY session is no longer reachable.") from error
@@ -121,13 +136,17 @@ def read_output(session_id, lines, scrollback=True):
 
 def list_windows():
     windows = []
-    if not private_directory():
-        return {"windows": windows}
-    for path in sorted(SOCKET_DIR.glob("*.sock")):
+    if os.name == "nt":
+        ids = windows_pipe.list_session_candidates()
+    elif private_directory():
+        ids = [path.stem for path in SOCKET_DIR.glob("*.sock")]
+    else:
+        ids = []
+    for session_id in sorted(ids):
         try:
-            info, _ = exchange(path.stem, b"INFO", timeout=0.35)
+            info, _ = exchange(session_id, b"INFO", timeout=0.35)
             state, _, title = info.partition("\n")
-            windows.append({"session_id": path.stem, "title": title, "state": state})
+            windows.append({"session_id": session_id, "title": title, "state": state})
         except ToolError:
             continue
     return {"windows": windows}

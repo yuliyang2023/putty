@@ -16,6 +16,10 @@
 #define IDD_HOSTKEY      114
 #define IDD_HK_MOREINFO  116
 #define IDD_CA_CONFIG    117
+#define IDD_MCP_APPROVAL 118
+#define IDC_MCP_WINDOW   1010
+#define IDC_MCP_SESSION  1011
+#define IDC_MCP_COMMAND  1012
 
 #define IDN_LIST        1001
 #define IDN_COPY        1002

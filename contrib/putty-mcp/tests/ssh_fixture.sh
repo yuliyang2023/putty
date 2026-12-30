@@ -4,6 +4,7 @@ set -euo pipefail
 
 build=${1:?Pass the CMake build directory}
 server=${2:?Pass the path to putty_mcp.py}
+safe_binary=${3:-}
 test -x "$build/putty"
 test -x "$build/puttygen"
 test -r "$server"
@@ -52,7 +53,12 @@ printf '%s\n' 'echo FIXTURE_TWO; exec /bin/sh -i' > "$work/two"
 common=(-ssh -P 40222 -l "$user" -i "$work/client.ppk" -hostkey "$fingerprint" -t)
 "$build/putty" "${common[@]}" -m "$work/one" 127.0.0.1 >"$work/one.log" 2>&1 &
 first=$!
-PUTTY_MCP_CONFIRM_WRITES=1 "$build/putty" "${common[@]}" -m "$work/two" 127.0.0.1 >"$work/two.log" 2>&1 &
+if [ -n "$safe_binary" ]; then
+    test -x "$safe_binary"
+    PUTTY_MCP_CONFIRM_WRITES=0 "$safe_binary" "${common[@]}" -m "$work/two" 127.0.0.1 >"$work/two.log" 2>&1 &
+else
+    PUTTY_MCP_CONFIRM_WRITES=1 "$build/putty" "${common[@]}" -m "$work/two" 127.0.0.1 >"$work/two.log" 2>&1 &
+fi
 second=$!
 
 python3 - "$work" "$server" <<'PY'
