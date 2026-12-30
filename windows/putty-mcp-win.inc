@@ -26,7 +26,9 @@ typedef struct McpPeer {
     bool pending;
     char request[MCP_MAX_COMMAND + 7];
     strbuf *response;
+    HWND approval;
     wchar_t *command;
+    int command_length;
     strbuf *original_screen;
 } McpPeer;
 
@@ -122,6 +124,8 @@ static bool mcp_client_waiting(McpPeer *peer)
 
 enum { MCP_APPROVAL_EXPIRED = 10, MCP_APPROVAL_GONE = 11 };
 
+static void mcp_finish_approval(McpPeer *peer, int choice);
+
 static INT_PTR CALLBACK mcp_approval_dialog(
     HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -133,23 +137,15 @@ static INT_PTR CALLBACK mcp_approval_dialog(
         SetDlgItemTextW(dialog, IDC_MCP_WINDOW, peer->wgs->window_name);
         SetDlgItemTextW(dialog, IDC_MCP_SESSION, peer->wgs->mcp->session_id);
         SetDlgItemTextW(dialog, IDC_MCP_COMMAND, peer->command);
-        if (!SetTimer(dialog, MCP_TIMER_ID, 100, NULL))
-            EndDialog(dialog, MCP_APPROVAL_EXPIRED);
-        return TRUE;
-      case WM_TIMER:
-        if (mcp_elapsed(peer))
-            EndDialog(dialog, MCP_APPROVAL_EXPIRED);
-        else if (!mcp_client_waiting(peer))
-            EndDialog(dialog, MCP_APPROVAL_GONE);
         return TRUE;
       case WM_COMMAND:
         if (LOWORD(wparam) == IDYES || LOWORD(wparam) == IDCANCEL) {
-            EndDialog(dialog, LOWORD(wparam));
+            mcp_finish_approval(peer, LOWORD(wparam));
             return TRUE;
         }
         break;
       case WM_CLOSE:
-        EndDialog(dialog, IDCANCEL);
+        mcp_finish_approval(peer, IDCANCEL);
         return TRUE;
     }
     return FALSE;
@@ -203,34 +199,61 @@ static void mcp_write(McpPeer *peer, const char *request)
     peer->phase = MCP_APPROVING;
     peer->started = GetTickCount();
     peer->timeout = MCP_APPROVAL_MS;
-    peer->command = command;
+    peer->command = snewn(length + 1, wchar_t);
+    memcpy(peer->command, command, (length + 1) * sizeof(wchar_t));
+    peer->command_length = length;
     peer->original_screen = term_mcp_snapshot(wgs->term, 400, false);
     wgs->mcp->writer = peer;
-    INT_PTR choice = DialogBoxParamW(
+    peer->approval = CreateDialogParamW(
         GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_MCP_APPROVAL),
         wgs->term_hwnd, mcp_approval_dialog, (LPARAM)peer);
+    if (!peer->approval) {
+        mcp_finish_approval(peer, IDCANCEL);
+        return;
+    }
+    EnableWindow(wgs->term_hwnd, FALSE);
+    ShowWindow(peer->approval, SW_SHOW);
+}
+
+static void mcp_finish_approval(McpPeer *peer, int choice)
+{
+    WinGuiSeat *wgs = peer->wgs;
+    if (peer->approval) {
+        EnableWindow(wgs->term_hwnd, TRUE);
+        DestroyWindow(peer->approval);
+        peer->approval = NULL;
+    }
     wgs->mcp->writer = NULL;
 
-    bool changed = true;
-    if (mcp_ready(wgs)) {
-        strbuf *screen = term_mcp_snapshot(wgs->term, 400, false);
-        changed = peer->original_screen->len != screen->len ||
-            memcmp(peer->original_screen->s, screen->s, screen->len);
-        strbuf_free(screen);
+    if (choice == MCP_APPROVAL_GONE || !mcp_client_waiting(peer)) {
+        mcp_listen(peer);
+    } else if (choice == MCP_APPROVAL_EXPIRED || mcp_elapsed(peer)) {
+        mcp_reply_text(peer, "ERR\nRequest timed out. No command was sent.");
+    } else if (choice != IDYES) {
+        mcp_reply_text(peer, "ERR\nCommand was declined. No command was sent.");
+    } else {
+        bool changed = true;
+        if (mcp_ready(wgs)) {
+            strbuf *screen = term_mcp_snapshot(wgs->term, 400, false);
+            changed = peer->original_screen->len != screen->len ||
+                memcmp(peer->original_screen->s, screen->s, screen->len);
+            strbuf_free(screen);
+        }
+        if (changed)
+            mcp_reply_text(peer, "ERR\nTerminal contents changed. No command was sent.");
+        else
+            mcp_send_command(peer, peer->command, peer->command_length);
     }
     strbuf_free(peer->original_screen);
     peer->original_screen = NULL;
+    sfree(peer->command);
     peer->command = NULL;
-    if (choice == MCP_APPROVAL_GONE || !mcp_client_waiting(peer))
-        mcp_listen(peer);
-    else if (choice == MCP_APPROVAL_EXPIRED || mcp_elapsed(peer))
-        mcp_reply_text(peer, "ERR\nRequest timed out. No command was sent.");
-    else if (choice != IDYES)
-        mcp_reply_text(peer, "ERR\nCommand was declined. No command was sent.");
-    else if (changed)
-        mcp_reply_text(peer, "ERR\nTerminal contents changed. No command was sent.");
-    else
-        mcp_send_command(peer, command, length);
+}
+
+static bool mcp_dialog_message(WinGuiSeat *wgs, MSG *message)
+{
+    McpPeer *writer = wgs->mcp ? wgs->mcp->writer : NULL;
+    return writer && writer->approval && IsDialogMessageW(writer->approval, message);
 }
 
 static void mcp_process_request(McpPeer *peer)
@@ -278,8 +301,13 @@ static VOID CALLBACK mcp_timer(HWND hwnd, UINT message, UINT_PTR id, DWORD tick)
     WinGuiSeat *wgs = (WinGuiSeat *)GetWindowLongPtr(hwnd, GWLP_USERDATA);
     for (size_t i = 0; wgs && wgs->mcp && i < lenof(wgs->mcp->peers); ++i) {
         McpPeer *peer = &wgs->mcp->peers[i];
-        if (peer->phase == MCP_APPROVING)
+        if (peer->phase == MCP_APPROVING) {
+            if (mcp_elapsed(peer))
+                mcp_finish_approval(peer, MCP_APPROVAL_EXPIRED);
+            else if (!mcp_client_waiting(peer))
+                mcp_finish_approval(peer, MCP_APPROVAL_GONE);
             continue;
+        }
         if (mcp_elapsed(peer)) {
             mcp_listen(peer);
             continue;
@@ -352,6 +380,11 @@ static void mcp_stop(WinGuiSeat *wgs)
             CloseHandle(peer->io.hEvent);
         if (peer->response)
             strbuf_free(peer->response);
+        if (peer->approval)
+            DestroyWindow(peer->approval);
+        if (peer->original_screen)
+            strbuf_free(peer->original_screen);
+        sfree(peer->command);
     }
     sfree(wgs->mcp);
     wgs->mcp = NULL;

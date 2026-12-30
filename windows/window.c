@@ -852,6 +852,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
             if (msg.message == WM_QUIT)
                 goto finished;         /* two-level break */
 
+#ifdef PUTTY_MCP_API
+            if (mcp_dialog_message(wgs, &msg))
+                break;
+#endif
             HWND logbox = event_log_window();
             if (!(IsWindow(logbox) && IsDialogMessage(logbox, &msg)))
                 sw_DispatchMessage(&msg);

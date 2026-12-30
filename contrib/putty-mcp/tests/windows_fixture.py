@@ -67,7 +67,7 @@ def wait_for_sessions(mcp, labels):
             for label in labels:
                 if label in screen:
                     sessions[label] = session_id
-        print("Ready fixture sessions:", sorted(sessions), flush=True)
+        print("Discovered windows:", len(windows), "Ready fixture sessions:", sorted(sessions), flush=True)
         if len(sessions) == len(labels):
             return sessions
         return None
@@ -156,13 +156,24 @@ def main(package):
             assert "declined" in result.get("error", ""), result
             assert_quiet(safe)
 
+            pending = jobs.submit(write, safe_id, "changed-never")
+            approve = approval_dialog(safe_process.pid)
+            safe.sendall(b"\r\nUPDATED_FIXTURE> ")
+            eventually(lambda: "UPDATED_FIXTURE" in call(
+                mcp, "read_terminal_output", session_id=safe_id).get("text", ""),
+                "Could not read new terminal output while approval was pending")
+            approve(6)
+            result = pending.result()
+            assert "contents changed" in result.get("error", ""), result
+            assert_quiet(safe)
+
             pending = jobs.submit(write, safe_id, "expired-never")
             approval_dialog(safe_process.pid)
             result = pending.result()
             assert "timed out" in result.get("error", ""), result
             assert_quiet(safe)
             assert_quiet(direct)
-            print("Declined and expired writes sent no terminal input", flush=True)
+            print("Declined, expired and stale approvals sent no terminal input", flush=True)
 
 
 if __name__ == "__main__":
