@@ -105,12 +105,12 @@ def approval_dialog(pid):
 def assert_sent(terminal, command):
     terminal.settimeout(5)
     wire = b""
-    while not wire.endswith(b"\r"):
+    while not wire.endswith(b"\r\n"):
         chunk = terminal.recv(4096)
         if not chunk:
             raise AssertionError("Fixture socket closed")
         wire += chunk
-    assert wire == command.encode("ascii") + b"\r", wire
+    assert wire == command.encode("ascii") + b"\r\n", wire
     assert_quiet(terminal)
 
 

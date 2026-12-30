@@ -37,9 +37,9 @@ The GitHub Actions artifact includes three standalone executables. Extract them 
 Use Visual Studio 2022 with the Desktop development with C++ workload, CMake and 64-bit Python to build locally:
 
 ```powershell
-cmake -S . -B build-win-api -G "Visual Studio 17 2022" -A x64 -DPUTTY_MCP_API=ON
+cmake -S . -B build-win-api -G "Visual Studio 17 2022" -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DPUTTY_MCP_API=ON
 cmake --build build-win-api --config Release --target putty --parallel 4
-cmake -S . -B build-win-safe -G "Visual Studio 17 2022" -A x64 -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
+cmake -S . -B build-win-safe -G "Visual Studio 17 2022" -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
 cmake --build build-win-safe --config Release --target putty --parallel 4
 python -m pip install pyinstaller==6.16.0
 python -m PyInstaller --onefile --console --name putty-mcp contrib/putty-mcp/putty_mcp.py

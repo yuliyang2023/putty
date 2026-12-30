@@ -41,7 +41,7 @@ struct WinMcp {
 static bool mcp_ready(WinGuiSeat *wgs)
 {
     return !wgs->session_closed && !wgs->reconfiguring &&
-        wgs->backend && wgs->ldisc &&
+        wgs->backend && wgs->ldisc && !wgs->term->userpass_state &&
         backend_connected(wgs->backend) && backend_sendok(wgs->backend);
 }
 
