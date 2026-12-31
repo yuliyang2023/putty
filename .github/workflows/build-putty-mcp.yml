@@ -140,7 +140,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install GTK 3
-        run: conda install --yes --override-channels -c conda-forge 'gtk3=3.24' pkg-config zlib expat
+        run: conda install --yes --override-channels -c conda-forge 'gtk3=3.24' glib pkg-config zlib expat
 
       - name: Build the PuTTY clients
         run: |
