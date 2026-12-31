@@ -87,6 +87,20 @@ def private_directory():
     return True
 
 
+def receive_exact(connection, length, deadline):
+    result = bytearray()
+    while len(result) < length:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise OSError("PuTTY response timed out.")
+        connection.settimeout(remaining)
+        chunk = connection.recv(length - len(result))
+        if not chunk:
+            raise EOFError("Incomplete PuTTY response.")
+        result.extend(chunk)
+    return result
+
+
 def exchange(session_id, command, timeout=2, write=False):
     validate_session_id(session_id)
     sent_request = False
@@ -106,14 +120,23 @@ def exchange(session_id, command, timeout=2, write=False):
             info = path.lstat()
             if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
                 raise ToolError("PuTTY socket has unexpected ownership or permissions.")
-            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+            stream = sys.platform == "darwin"
+            socket_type = socket.SOCK_STREAM if stream else socket.SOCK_SEQPACKET
+            with socket.socket(socket.AF_UNIX, socket_type) as connection:
                 connection.settimeout(timeout)
                 connection.connect(str(path))
-                connection.sendall(command)
+                connection.sendall(command + b"\n" if stream else command)
                 sent_request = True
-                packet, _, flags, _ = connection.recvmsg(MAX_PACKET)
-                if flags & socket.MSG_TRUNC:
-                    raise OSError("Truncated PuTTY response.")
+                if stream:
+                    deadline = time.monotonic() + timeout
+                    length = int.from_bytes(receive_exact(connection, 4, deadline), "big")
+                    if not 0 < length <= MAX_PACKET:
+                        raise OSError("Invalid PuTTY response length.")
+                    packet = receive_exact(connection, length, deadline)
+                else:
+                    packet, _, flags, _ = connection.recvmsg(MAX_PACKET)
+                    if flags & socket.MSG_TRUNC:
+                        raise OSError("Truncated PuTTY response.")
         if not packet:
             raise OSError("Missing PuTTY response.")
     except (OSError, EOFError) as error:

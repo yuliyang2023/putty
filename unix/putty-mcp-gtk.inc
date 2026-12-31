@@ -1,5 +1,6 @@
 /* Local automation for the separately built PuTTY GTK client. */
 #include <glib-unix.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -15,6 +16,11 @@ typedef struct McpPeer {
     gint64 approval_expires_at;
     GtkWidget *dialog;
     char *command, *screen_at_request;
+#ifdef __APPLE__
+    char request[MCP_MAX_COMMAND + 7];
+    size_t request_used, response_length, response_sent;
+    char *response;
+#endif
 } McpPeer;
 
 static bool mcp_session_ready(GtkFrontend *inst)
@@ -43,13 +49,68 @@ static void mcp_peer_free(McpPeer *peer)
         inst->mcp_writer = NULL;
     g_free(peer->command);
     g_free(peer->screen_at_request);
+#ifdef __APPLE__
+    g_free(peer->response);
+#endif
     g_free(peer);
 }
 
+#ifdef __APPLE__
+/* Darwin uses a stream socket. Responses carry a 32-bit network-order length. */
+static gboolean mcp_flush(gint fd, GIOCondition condition, gpointer data)
+{
+    McpPeer *peer = data;
+    if (condition & G_IO_OUT) {
+        ssize_t sent = send(fd, peer->response + peer->response_sent,
+                            peer->response_length - peer->response_sent, 0);
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+            return G_SOURCE_CONTINUE;
+        if (sent > 0) {
+            peer->response_sent += sent;
+            if (peer->response_sent < peer->response_length)
+                return G_SOURCE_CONTINUE;
+        }
+    }
+    peer->input_source = 0;
+    mcp_peer_free(peer);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean mcp_flush_expired(gpointer data)
+{
+    McpPeer *peer = data;
+    peer->deadline = 0;
+    mcp_peer_free(peer);
+    return G_SOURCE_REMOVE;
+}
+#endif
+
 static void mcp_reply(McpPeer *peer, const char *result)
 {
+#ifdef __APPLE__
+    if (peer->input_source)
+        g_source_remove(peer->input_source);
+    if (peer->deadline)
+        g_source_remove(peer->deadline);
+    if (peer->dialog) {
+        gtk_widget_destroy(peer->dialog);
+        peer->dialog = NULL;
+    }
+    if (peer->inst->mcp_writer == peer)
+        peer->inst->mcp_writer = NULL;
+    guint32 length = strlen(result);
+    guint32 header = GUINT32_TO_BE(length);
+    peer->response_length = sizeof(header) + length;
+    peer->response = g_malloc(peer->response_length);
+    memcpy(peer->response, &header, sizeof(header));
+    memcpy(peer->response + sizeof(header), result, length);
+    peer->input_source =
+        g_unix_fd_add(peer->fd, G_IO_OUT | G_IO_HUP | G_IO_ERR, mcp_flush, peer);
+    peer->deadline = g_timeout_add_seconds(3, mcp_flush_expired, peer);
+#else
     send(peer->fd, result, strlen(result), MSG_DONTWAIT | MSG_NOSIGNAL);
     mcp_peer_free(peer);
+#endif
 }
 
 static gboolean mcp_expired(gpointer data)
@@ -175,24 +236,10 @@ static void mcp_read_terminal(McpPeer *peer, int lines, bool scrollback)
     g_free(result);
 }
 
-static gboolean mcp_receive(gint fd, GIOCondition condition, gpointer data)
+static void mcp_dispatch(McpPeer *peer, const char *request, size_t size)
 {
-    McpPeer *peer = data;
     GtkFrontend *inst = peer->inst;
-    char request[MCP_MAX_COMMAND + 7];
     int lines, scrollback, consumed = 0;
-    bool disconnected = !(condition & G_IO_IN);
-    ssize_t size = disconnected ? 0 : recv(fd, request, sizeof(request), MSG_TRUNC);
-    peer->input_source = 0;
-    if (size <= 0) {
-        mcp_peer_free(peer);
-        return G_SOURCE_REMOVE;
-    }
-    if ((size_t)size >= sizeof(request) || memchr(request, 0, size)) {
-        mcp_reply(peer, "ERR\nInvalid request.");
-        return G_SOURCE_REMOVE;
-    }
-    request[size] = 0;
     if (strcmp(request, "INFO") == 0) {
         const char *title = gtk_window_get_title(GTK_WINDOW(inst->window));
         char *result = g_strdup_printf("OK\n%s\n%s", inst->exited ? "disconnected" :
@@ -209,20 +256,83 @@ static gboolean mcp_receive(gint fd, GIOCondition condition, gpointer data)
     } else {
         mcp_reply(peer, "ERR\nUnknown request.");
     }
+}
+
+static gboolean mcp_receive(gint fd, GIOCondition condition, gpointer data)
+{
+    McpPeer *peer = data;
+#ifdef __APPLE__
+    char *request = peer->request;
+    size_t capacity = sizeof(peer->request);
+    ssize_t received = (condition & G_IO_IN) ?
+        recv(fd, request + peer->request_used, capacity - peer->request_used, 0) : 0;
+    if (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+        return G_SOURCE_CONTINUE;
+    if (received > 0) {
+        peer->request_used += received;
+        char *newline = memchr(request, '\n', peer->request_used);
+        if (!newline && peer->request_used < capacity)
+            return G_SOURCE_CONTINUE;
+        peer->input_source = 0;
+        if (!newline || newline != request + peer->request_used - 1 ||
+            newline == request || memchr(request, 0, newline - request)) {
+            mcp_reply(peer, "ERR\nInvalid request.");
+        } else {
+            *newline = 0;
+            mcp_dispatch(peer, request, newline - request);
+        }
+        return G_SOURCE_REMOVE;
+    }
+    peer->input_source = 0;
+    mcp_peer_free(peer);
+#else
+    char request[MCP_MAX_COMMAND + 7];
+    ssize_t size = (condition & G_IO_IN) ? recv(fd, request, sizeof(request), MSG_TRUNC) : 0;
+    peer->input_source = 0;
+    if (size <= 0) {
+        mcp_peer_free(peer);
+    } else if ((size_t)size >= sizeof(request) || memchr(request, 0, size)) {
+        mcp_reply(peer, "ERR\nInvalid request.");
+    } else {
+        request[size] = 0;
+        mcp_dispatch(peer, request, size);
+    }
+#endif
     return G_SOURCE_REMOVE;
 }
+
+#ifdef __APPLE__
+static bool mcp_set_fd_flags(int fd)
+{
+    return fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
+        g_unix_set_fd_nonblocking(fd, TRUE, NULL);
+}
+#endif
 
 static gboolean mcp_accept(gint fd, GIOCondition condition, gpointer data)
 {
     GtkFrontend *inst = data;
+#ifdef __APPLE__
+    int client = accept(fd, NULL, NULL);
+    if (client < 0)
+        return G_SOURCE_CONTINUE;
+    uid_t uid;
+    gid_t gid;
+    int no_sigpipe = 1;
+    bool authorized = getpeereid(client, &uid, &gid) == 0 && uid == geteuid() &&
+        mcp_set_fd_flags(client) &&
+        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) == 0;
+#else
     int client = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
     if (client < 0)
         return G_SOURCE_CONTINUE;
     struct ucred credentials;
     socklen_t length = sizeof(credentials);
-    if (g_list_length(inst->mcp_peers) >= 12 ||
-        getsockopt(client, SOL_SOCKET, SO_PEERCRED, &credentials, &length) < 0 ||
-        credentials.uid != geteuid()) {
+    bool authorized =
+        getsockopt(client, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0 &&
+        credentials.uid == geteuid();
+#endif
+    if (!authorized || g_list_length(inst->mcp_peers) >= 12) {
         close(client);
         return G_SOURCE_CONTINUE;
     }
@@ -258,11 +368,21 @@ static void mcp_start(GtkFrontend *inst)
     char *id = g_uuid_string_random();
     char *path = g_strdup_printf("%s/%s.sock", directory, id);
     g_free(directory);
+#ifdef __APPLE__
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0 && !mcp_set_fd_flags(fd))
+        goto failed;
+#else
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#endif
     if (fd < 0 || strlen(path) >= sizeof(address.sun_path))
         goto failed;
     memcpy(address.sun_path, path, strlen(path) + 1);
-    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0)
+    socklen_t address_length = sizeof(address);
+#ifdef __APPLE__
+    address.sun_len = address_length = SUN_LEN(&address);
+#endif
+    if (bind(fd, (struct sockaddr *)&address, address_length) != 0)
         goto failed;
     if (chmod(path, 0600) != 0 || listen(fd, 8) != 0) {
         unlink(path);
@@ -284,8 +404,13 @@ static void mcp_start(GtkFrontend *inst)
 
 static void mcp_stop(GtkFrontend *inst)
 {
-    while (inst->mcp_peers)
+    while (inst->mcp_peers) {
+#ifdef __APPLE__
+        mcp_peer_free(inst->mcp_peers->data);
+#else
         mcp_reply(inst->mcp_peers->data, "ERR\nWindow closed. No pending command was sent.");
+#endif
+    }
     if (inst->mcp_listener) {
         g_source_remove(inst->mcp_listener);
         close(inst->mcp_fd);

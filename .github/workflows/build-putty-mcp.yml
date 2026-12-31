@@ -110,3 +110,76 @@ jobs:
           name: putty-mcp-windows-amd64
           path: dist/windows-amd64
           if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            python-arch: x64
+            runner: macos-15-intel
+          - arch: arm64
+            python-arch: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PUTTY_MAC_ARCH: ${{ matrix.arch }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.python-arch }}
+
+      - name: Install GTK 3
+        run: brew install gtk+3 pkgconf
+
+      - name: Build the PuTTY clients
+        run: |
+          cmake -S . -B build-mac-api -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="$PUTTY_MAC_ARCH" -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_API=ON
+          cmake --build build-mac-api --target putty --parallel 4
+          cmake -S . -B build-mac-safe -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="$PUTTY_MAC_ARCH" -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
+          cmake --build build-mac-safe --target putty --parallel 4
+          mkdir -p dist/macos
+          cp build-mac-api/putty-api build-mac-safe/putty-api-safe dist/macos/
+
+      - name: Bundle the MCP stdio executable
+        run: |
+          python -m pip install pyinstaller==6.16.0
+          python -m PyInstaller --onefile --console --name putty-mcp \
+            --target-arch "$PUTTY_MAC_ARCH" --distpath dist/macos contrib/putty-mcp/putty_mcp.py
+
+      - name: Verify architecture and exercise both PuTTY clients
+        run: |
+          for client in putty-api putty-api-safe putty-mcp; do
+            test "$(lipo -archs "dist/macos/$client")" = "$PUTTY_MAC_ARCH"
+          done
+          python -u contrib/putty-mcp/tests/macos_fixture.py dist/macos
+
+      - name: Write package and checksum
+        run: |
+          cp README.md LICENCE dist/macos/
+          cd dist
+          archive="putty-mcp-macos-$PUTTY_MAC_ARCH.tar.gz"
+          tar -czf "$archive" -C macos .
+          shasum -a 256 "$archive" > SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: putty-mcp-macos-${{ matrix.arch }}
+          path: |
+            dist/putty-mcp-macos-${{ matrix.arch }}.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error

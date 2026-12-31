@@ -198,6 +198,8 @@ if(GTK_FOUND)
     PROPERTIES LINK_INTERFACE_MULTIPLICITY 2)
   if(PUTTY_MCP_REQUIRE_CONFIRMATION)
     set_target_properties(putty PROPERTIES OUTPUT_NAME putty-api-safe)
+  elseif(APPLE AND PUTTY_MCP_API)
+    set_target_properties(putty PROPERTIES OUTPUT_NAME putty-api)
   endif()
   installed_program(putty)
 

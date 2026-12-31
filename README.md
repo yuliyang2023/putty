@@ -1,6 +1,6 @@
 # PuTTY with a local MCP API
 
-This branch is based on PuTTY 0.85. The optional Linux GTK 3 and Windows x86-64 builds add a local API to the PuTTY window. The Python `putty-mcp` process exposes it over MCP stdio. See [the upstream README](README) for the standard PuTTY build and [LICENCE](LICENCE) for licensing.
+This branch is based on PuTTY 0.85. The optional GTK 3 builds on Linux and macOS, and the Windows x86-64 build, add a local API to the PuTTY window. The Python `putty-mcp` process exposes it over MCP stdio. See [the upstream README](README) for the standard PuTTY build and [LICENCE](LICENCE) for licensing.
 
 ## Build and install on Linux
 
@@ -47,6 +47,34 @@ python -m PyInstaller --onefile --console --name putty-mcp contrib/putty-mcp/put
 
 The client executables are under each build directory's `Release` folder. The MCP server is `dist/putty-mcp.exe` and runs without a Python installation.
 
+## Build and install on macOS
+
+Use the `x86_64` package for Intel Macs or the `arm64` package for Apple Silicon. The GitHub build runs on macOS 15 for both architectures. Install Homebrew's GTK 3 for the two terminal clients. The `putty-mcp` executable bundles Python.
+
+```sh
+brew install gtk+3
+tar -xzf putty-mcp-macos-"$(uname -m)".tar.gz
+./putty-api-safe
+```
+
+Run the clients in a logged-in macOS desktop session. The safe client opens a confirmation dialog before sending a command to the selected window. A rejection or 40-second timeout sends nothing.
+
+To build on the target Mac, install the Xcode Command Line Tools, CMake, pkgconf and GTK 3. Use a Python environment that matches the target architecture for PyInstaller.
+
+```sh
+brew install cmake pkgconf gtk+3
+cmake -S . -B build-mac-api -DCMAKE_BUILD_TYPE=Release \
+  -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_API=ON
+cmake --build build-mac-api --target putty --parallel 4
+cmake -S . -B build-mac-safe -DCMAKE_BUILD_TYPE=Release \
+  -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
+cmake --build build-mac-safe --target putty --parallel 4
+python -m pip install pyinstaller==6.16.0
+python -m PyInstaller --onefile --console --name putty-mcp contrib/putty-mcp/putty_mcp.py
+```
+
+The outputs are `build-mac-api/putty-api`, `build-mac-safe/putty-api-safe` and `dist/putty-mcp`. Use the absolute path to the installed `putty-mcp` in the Codeg or DeepSeek Harness stdio configuration.
+
 ## Connect Codeg's DeepSeek Harness
 
 In Codeg, open **Harness Engineering → MCP Servers → Add by hand**. Add the following stdio server and assign it to **DeepSeek Harness**. You can also merge the same entry into the Codeg service user's `~/.dsh/mcp.json`:
@@ -65,7 +93,7 @@ In Codeg, open **Harness Engineering → MCP Servers → Add by hand**. Add the 
 
 On Windows, use `"command": "C:\\Tools\\putty-mcp\\putty-mcp.exe"` in JSON. In the Codeg application's command field, enter the ordinary Windows path with single backslashes.
 
-Run DeepSeek Harness and PuTTY on the same machine under the same OS user. In the bastion portal, select the installed PuTTY client executable, then open a new PuTTY session. Open or reconnect a DeepSeek Harness conversation in Codeg and run `/mcp`. The endpoint uses a private Unix socket on Linux and a local, same-user named pipe on Windows.
+Run DeepSeek Harness and PuTTY on the same machine under the same OS user. In the bastion portal, select the installed PuTTY client executable, then open a new PuTTY session. Open or reconnect a DeepSeek Harness conversation in Codeg and run `/mcp`. The endpoint uses a private Unix socket on Linux and macOS and a local, same-user named pipe on Windows.
 
 | Tool | Behavior |
 | --- | --- |
@@ -90,6 +118,8 @@ gh run rerun <run-id>
 gh run watch <run-id> --exit-status
 gh run download <run-id> -n putty-mcp-linux-amd64
 gh run download <run-id> -n putty-mcp-windows-amd64
+gh run download <run-id> -n putty-mcp-macos-x86_64
+gh run download <run-id> -n putty-mcp-macos-arm64
 ```
 
-The Linux artifact contains a tarball and its SHA-256 checksum. The Windows artifact contains `putty-api.exe`, `putty-api-safe.exe`, `putty-mcp.exe`, and `SHA256SUMS`. Both packages include this README and the licence.
+The Linux artifact contains a tarball and its SHA-256 checksum. The Windows artifact contains `putty-api.exe`, `putty-api-safe.exe`, `putty-mcp.exe`, and `SHA256SUMS`. Each macOS artifact contains a tarball for one architecture and its SHA-256 checksum. All packages include this README and the licence.

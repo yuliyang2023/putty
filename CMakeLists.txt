@@ -5,14 +5,14 @@ set(CMAKE_C_STANDARD 99)
 
 include(cmake/setup.cmake)
 
-option(PUTTY_MCP_API "Enable the local PuTTY MCP API on Windows or Linux GTK 3" OFF)
+option(PUTTY_MCP_API "Enable the local PuTTY MCP API on Windows or Unix GTK 3" OFF)
 option(PUTTY_MCP_REQUIRE_CONFIRMATION "Require desktop approval for all MCP writes" OFF)
 if(PUTTY_MCP_REQUIRE_CONFIRMATION)
   set(PUTTY_MCP_API ON)
 endif()
-if(PUTTY_MCP_API AND NOT WIN32 AND (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+if(PUTTY_MCP_API AND NOT WIN32 AND (NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) OR
     NOT GTK_FOUND OR NOT GTK_VERSION STREQUAL "3"))
-  message(FATAL_ERROR "PUTTY_MCP_API requires Windows or Linux with GTK 3")
+  message(FATAL_ERROR "PUTTY_MCP_API requires Windows or Linux/macOS with GTK 3")
 endif()
 
 # Scan the docs directory first, so that when we start calling
