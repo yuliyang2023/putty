@@ -118,39 +118,43 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            python-arch: x64
             runner: macos-15-intel
           - arch: arm64
-            python-arch: arm64
             runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     defaults:
       run:
-        shell: bash
+        shell: bash -el {0}
     env:
       PUTTY_MAC_ARCH: ${{ matrix.arch }}
-      HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: conda-incubator/setup-miniconda@v4
         with:
+          miniforge-version: latest
+          activate-environment: putty-gtk
           python-version: '3.12'
-          architecture: ${{ matrix.python-arch }}
 
       - name: Install GTK 3
-        run: brew install gtk+3 pkgconf
+        run: conda install --yes --override-channels -c conda-forge 'gtk3=3.24' pkg-config zlib expat
 
       - name: Build the PuTTY clients
         run: |
-          cmake -S . -B build-mac-api -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES="$PUTTY_MAC_ARCH" -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_API=ON
+          common_args=(
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_OSX_ARCHITECTURES="$PUTTY_MAC_ARCH"
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+            -DCMAKE_INSTALL_RPATH=@executable_path/../lib
+            -DPUTTY_GTK_VERSION=3
+          )
+          cmake -S . -B build-mac-api "${common_args[@]}" -DPUTTY_MCP_API=ON
           cmake --build build-mac-api --target putty --parallel 4
-          cmake -S . -B build-mac-safe -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES="$PUTTY_MAC_ARCH" -DPUTTY_GTK_VERSION=3 -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
+          cmake -S . -B build-mac-safe "${common_args[@]}" -DPUTTY_MCP_REQUIRE_CONFIRMATION=ON
           cmake --build build-mac-safe --target putty --parallel 4
           mkdir -p dist/macos
           cp build-mac-api/putty-api build-mac-safe/putty-api-safe dist/macos/
@@ -166,7 +170,8 @@ jobs:
           for client in putty-api putty-api-safe putty-mcp; do
             test "$(lipo -archs "dist/macos/$client")" = "$PUTTY_MAC_ARCH"
           done
-          python -u contrib/putty-mcp/tests/macos_fixture.py dist/macos
+          install -m 755 dist/macos/putty-api dist/macos/putty-api-safe dist/macos/putty-mcp "$CONDA_PREFIX/bin/"
+          python -u contrib/putty-mcp/tests/macos_fixture.py "$CONDA_PREFIX/bin"
 
       - name: Write package and checksum
         run: |

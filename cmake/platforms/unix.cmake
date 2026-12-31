@@ -102,7 +102,11 @@ else()
   set(NOT_X_WINDOWS ON)
 endif()
 
-include_directories(${CMAKE_SOURCE_DIR}/charset ${GTK_INCLUDE_DIRS} ${X11_INCLUDE_DIR})
+include_directories(${CMAKE_SOURCE_DIR}/charset ${GTK_INCLUDE_DIRS})
+if(NOT NOT_X_WINDOWS)
+  include_directories(${X11_INCLUDE_DIR})
+  set(putty_x11_libraries ${X11_LIBRARIES} ${X11_Xrender_LIB})
+endif()
 link_directories(${GTK_LIBRARY_DIRS})
 
 function(add_optional_system_lib library testfn)
