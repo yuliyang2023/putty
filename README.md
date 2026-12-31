@@ -49,16 +49,14 @@ The client executables are under each build directory's `Release` folder. The MC
 
 ## Build and install on macOS
 
-Use the `x86_64` package for Intel Macs or the `arm64` package for Apple Silicon. The workflow tests both architectures on macOS 15. The terminal executables load GTK 3 from the adjacent Conda environment. The MCP executable bundles Python.
-
-With [Miniforge](https://github.com/conda-forge/miniforge) installed, extract the archive and install the three executables into the Conda environment:
+Use the `x86_64` package for Intel Macs or the `arm64` package for Apple Silicon. The portable archive bundles the GTK 3 libraries in its `lib` directory and Python inside the MCP executable. Keep the executables and the `lib` directory together when moving the package.
 
 ```sh
-conda create -n putty-mcp --override-channels -c conda-forge 'gtk3=3.24'
-conda activate putty-mcp
-tar -xzf putty-mcp-macos-"$(uname -m)".tar.gz
-install -m 755 putty-api putty-api-safe putty-mcp "$CONDA_PREFIX/bin/"
-"$CONDA_PREFIX/bin/putty-api-safe"
+package="putty-mcp-macos-$(uname -m)-portable"
+mkdir -p "$package"
+tar -xzf "$package.tar.gz" -C "$package"
+cd "$package"
+./putty-api-safe
 ```
 
 Run the clients in a logged-in macOS desktop session. The safe client opens a confirmation dialog before sending a command to the selected window. A rejection or 40-second timeout sends nothing.

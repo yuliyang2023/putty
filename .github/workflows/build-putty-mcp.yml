@@ -149,7 +149,7 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES="$PUTTY_MAC_ARCH"
             -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
-            -DCMAKE_INSTALL_RPATH=@executable_path/../lib
+            -DCMAKE_INSTALL_RPATH=@executable_path/lib
             -DPUTTY_GTK_VERSION=3
           )
           cmake -S . -B build-mac-api "${common_args[@]}" -DPUTTY_MCP_API=ON
@@ -165,19 +165,22 @@ jobs:
           python -m PyInstaller --onefile --console --name putty-mcp \
             --target-arch "$PUTTY_MAC_ARCH" --distpath dist/macos contrib/putty-mcp/putty_mcp.py
 
+      - name: Bundle the GTK runtime
+        run: python contrib/putty-mcp/bundle_macos.py "$CONDA_PREFIX" dist/macos
+
       - name: Verify architecture and exercise both PuTTY clients
         run: |
           for client in putty-api putty-api-safe putty-mcp; do
             test "$(lipo -archs "dist/macos/$client")" = "$PUTTY_MAC_ARCH"
           done
-          install -m 755 dist/macos/putty-api dist/macos/putty-api-safe dist/macos/putty-mcp "$CONDA_PREFIX/bin/"
-          python -u contrib/putty-mcp/tests/macos_fixture.py "$CONDA_PREFIX/bin"
+          env -u CONDA_PREFIX -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
+            python -u contrib/putty-mcp/tests/macos_fixture.py dist/macos
 
       - name: Write package and checksum
         run: |
           cp README.md LICENCE dist/macos/
           cd dist
-          archive="putty-mcp-macos-$PUTTY_MAC_ARCH.tar.gz"
+          archive="putty-mcp-macos-$PUTTY_MAC_ARCH-portable.tar.gz"
           tar -czf "$archive" -C macos .
           shasum -a 256 "$archive" > SHA256SUMS
 
@@ -185,6 +188,6 @@ jobs:
         with:
           name: putty-mcp-macos-${{ matrix.arch }}
           path: |
-            dist/putty-mcp-macos-${{ matrix.arch }}.tar.gz
+            dist/putty-mcp-macos-${{ matrix.arch }}-portable.tar.gz
             dist/SHA256SUMS
           if-no-files-found: error
