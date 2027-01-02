@@ -2162,6 +2162,17 @@ gboolean scroll_internal(GtkFrontend *inst, gdouble xdelta, gdouble ydelta,
 
     inst->cumulative_vscroll += ydelta * SCROLL_INCREMENT_LINES;
 
+    if (ctrl) {
+        int scroll_events = (int)(inst->cumulative_vscroll /
+                                  SCROLL_INCREMENT_LINES);
+        if (scroll_events) {
+            inst->cumulative_vscroll -= scroll_events * SCROLL_INCREMENT_LINES;
+            if (!inst->win_resize_pending)
+                change_font_size(inst, -scroll_events);
+        }
+        return true;
+    }
+
     if (!raw_mouse_mode) {
         int scroll_lines = (int)inst->cumulative_vscroll; /* rounds toward 0 */
         if (scroll_lines) {
@@ -2242,6 +2253,19 @@ static gboolean button_internal(GtkFrontend *inst, GdkEventButton *event)
     raw_mouse_mode = (inst->send_raw_mouse &&
                       !(shift && conf_get_bool(inst->conf,
                                                CONF_mouse_override)));
+
+    if (ctrl && event->type == GDK_BUTTON_PRESS) {
+        if (event->button == 4) {
+            if (!inst->win_resize_pending)
+                change_font_size(inst, +1);
+            return true;
+        }
+        if (event->button == 5) {
+            if (!inst->win_resize_pending)
+                change_font_size(inst, -1);
+            return true;
+        }
+    }
 
     if (!raw_mouse_mode) {
         if (event->button == 4 && event->type == GDK_BUTTON_PRESS) {

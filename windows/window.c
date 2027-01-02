@@ -2023,6 +2023,45 @@ static void reset_window(WinGuiSeat *wgs, int reinit)
     }
 }
 
+static void change_font_size(WinGuiSeat *wgs, int increment)
+{
+    FontSpec *oldfont = conf_get_fontspec(wgs->conf, CONF_font);
+    int cur_height = oldfont->height;
+    int new_height;
+    FontSpec *newfont;
+
+    if (cur_height == 0) {
+        cur_height = MulDiv(wgs->font_height, 72, wgs->dpi_info.cur_dpi.y);
+        if (cur_height < 1)
+            cur_height = 10;
+    }
+
+    if (cur_height > 0) {
+        new_height = cur_height + increment;
+        if (new_height < 1)
+            new_height = 1;
+        if (new_height > 200)
+            new_height = 200;
+    } else {
+        new_height = cur_height - increment;
+        if (new_height > -1)
+            new_height = -1;
+        if (new_height < -400)
+            new_height = -400;
+    }
+
+    if (new_height == oldfont->height)
+        return;
+
+    newfont = fontspec_new(oldfont->name, oldfont->isbold,
+                           new_height, oldfont->charset);
+    conf_set_fontspec(wgs->conf, CONF_font, newfont);
+    fontspec_free(newfont);
+
+    InvalidateRect(wgs->term_hwnd, NULL, true);
+    reset_window(wgs, 2);
+}
+
 static void set_input_locale(WinGuiSeat *wgs, HKL kl)
 {
     char lbuf[20];
@@ -3435,7 +3474,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
                 } else
                     break;
 
-                if (wgs->send_raw_mouse &&
+                if (control_pressed && message != WM_MOUSEHWHEEL &&
+                    (b == MBT_WHEEL_UP || b == MBT_WHEEL_DOWN)) {
+                    change_font_size(wgs, b == MBT_WHEEL_UP ? +1 : -1);
+                } else if (wgs->send_raw_mouse &&
                     !(conf_get_bool(wgs->conf, CONF_mouse_override) &&
                       shift_pressed)) {
                     /* Mouse wheel position is in screen coordinates for
